@@ -1,0 +1,6 @@
+{
+  "name": "Vanguard Ops: Core Engine",
+  "description": "Lightweight 3D military operations game foundation optimized for low-end Android devices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
