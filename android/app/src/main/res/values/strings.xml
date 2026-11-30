@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SAB-G</string>
+    <string name="title_activity_main">SAB-G</string>
+    <string name="package_name">com.shaheen.sabg</string>
+    <string name="custom_url_scheme">com.shaheen.sabg</string>
+</resources>

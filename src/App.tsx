@@ -557,6 +557,18 @@ function CoreViewport() {
         className="absolute inset-0 h-full w-full touch-none"
       />
 
+      {/* Cheap CSS vignette for a gritty tactical look (disabled on LOW preset) */}
+      {settings.graphicsPreset !== GraphicsPreset.LOW && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(8,10,6,0.38) 100%)',
+          }}
+        />
+      )}
+
       {/* Performance Telemetry (if enabled in Main Menu Settings) */}
       <PerformanceOverlay
         visible={

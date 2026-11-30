@@ -11,6 +11,7 @@ import { DamageableTarget } from '../weapon/types';
 import { CoverPointSystem } from './CoverPointSystem';
 import { EnemyAIController } from './EnemyAIController';
 import { EnemyDetectionSystem } from './EnemyDetectionSystem';
+import { DifficultyLevel, SquadTactics } from './SquadTactics';
 import {
   COMPOUND_COVER_TEMPLATES,
   DEFAULT_ENEMY_SPAWNS,
@@ -69,6 +70,7 @@ export class EnemyAIManager {
   private readonly enemies: EnemyAIController[] = [];
   private readonly coverSystem: CoverPointSystem;
   private readonly detectionSystem = new EnemyDetectionSystem();
+  private readonly tactics: SquadTactics;
   private readonly damageSystem: DamageSystem;
   private activePreset: GraphicsPreset;
 
@@ -133,6 +135,7 @@ export class EnemyAIManager {
             : COMPOUND_COVER_TEMPLATES
     );
 
+    this.tactics = new SquadTactics(this.enemies);
     this.sectorWaves = sectorWaves && sectorWaves.length > 0 ? sectorWaves : null;
     if (this.sectorWaves) {
       let totalAll = 0;
@@ -252,7 +255,8 @@ export class EnemyAIManager {
         this.coverSystem,
         this.detectionSystem,
         staggerOffset,
-        feedbackListener
+        feedbackListener,
+        this.tactics.hooks
       );
       this.enemies.push(controller);
       this.damageSystem.registerTarget(controller.damageTarget);
@@ -313,7 +317,13 @@ export class EnemyAIManager {
     }
   }
 
+  /** Enemy skill profile: 'recruit' | 'regular' (default, neutral) | 'veteran'. */
+  public setDifficulty(level: DifficultyLevel): void {
+    this.tactics.setDifficulty(level);
+  }
+
   public resetAll(): void {
+    this.tactics.reset();
     this.coverSystem.releaseAll();
     this.currentWaveIndex = 0;
     this.previousWavesNeutralized = 0;
@@ -510,6 +520,9 @@ export class EnemyAIManager {
         }
       }
     }
+
+    // Squad-level roles (suppress / flank / split search) refreshed ~3x per second
+    this.tactics.update(dt, playerPos, playerAlive, collisionWorld);
 
     for (let i = 0; i < this.enemies.length; i++) {
       this.enemies[i].update(

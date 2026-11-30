@@ -218,6 +218,13 @@ export interface EnemyMemoryState {
   teammates: readonly TeammateMemorySlot[];
 }
 
+/**
+ * Squad role handed out by SquadTactics (updates ~3x/sec).
+ * ASSAULT = default behaviour, SUPPRESS = hold ground & pin the player,
+ * FLANK = circle to the player's side, SEARCH_SPLIT = search a different spot than teammates.
+ */
+export type SquadRole = 'ASSAULT' | 'SUPPRESS' | 'FLANK' | 'SEARCH_SPLIT';
+
 export type TacticalDecisionType =
   | 'PATROL'
   | 'INVESTIGATE'

@@ -33,6 +33,46 @@ export class CoverPointSystem {
     }));
   }
 
+  /**
+   * Collects up to maxCount cover points nearest to (x, z) within radius, skipping any
+   * within exRadius of (exX, exZ). Used by the AI to pick likely hiding spots when searching.
+   * Allocation-free: caller supplies (and reuses) the output array.
+   */
+  public collectNear(
+    x: number,
+    z: number,
+    radius: number,
+    maxCount: number,
+    out: CoverPoint[],
+    exX: number,
+    exZ: number,
+    exRadius: number
+  ): number {
+    out.length = 0;
+    const rSq = radius * radius;
+    const exSq = exRadius * exRadius;
+    for (let k = 0; k < maxCount; k++) {
+      let best: CoverPoint | null = null;
+      let bestD = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < this.coverPoints.length; i++) {
+        const pt = this.coverPoints[i];
+        if (out.indexOf(pt) !== -1) continue;
+        const dx = pt.x - x;
+        const dz = pt.z - z;
+        const d = dx * dx + dz * dz;
+        if (d > rSq || d >= bestD) continue;
+        const ex = pt.x - exX;
+        const ez = pt.z - exZ;
+        if (ex * ex + ez * ez < exSq) continue;
+        best = pt;
+        bestD = d;
+      }
+      if (!best) break;
+      out.push(best);
+    }
+    return out.length;
+  }
+
   public releaseAll(): void {
     for (let i = 0; i < this.coverPoints.length; i++) {
       this.coverPoints[i].occupiedById = null;

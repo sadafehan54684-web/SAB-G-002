@@ -218,7 +218,7 @@ export class GameEngine {
       this.contextAntialias = Boolean(renderer.getContextAttributes()?.antialias);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.34;
+      renderer.toneMappingExposure = 0.98;
 
       const canvas = renderer.domElement;
       canvas.style.display = 'block';

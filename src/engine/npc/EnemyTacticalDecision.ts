@@ -18,6 +18,32 @@ export interface TacticalEvaluationInput {
   canRetreatToSafeCover: boolean;
   isLowPreset: boolean;
   phaseHooks?: EnemyAIPhaseHooks;
+  /** 0..1 squad morale (see computeSquadMorale). Computed here if omitted. */
+  morale?: number;
+}
+
+/**
+ * Morale drops with personal injury, teammates the enemy has actually SEEN die,
+ * and being under fire; it recovers slightly with living allies nearby.
+ * Low morale makes soldiers hunker down / fall back instead of pushing into the player.
+ * Uses only observed information (no omniscience).
+ */
+export function computeSquadMorale(
+  memory: Readonly<EnemyMemoryState>,
+  healthRatio: number
+): number {
+  let dead = 0;
+  let alive = 0;
+  const mates = memory.teammates;
+  for (let i = 0; i < mates.length; i++) {
+    const slot = mates[i];
+    if (!slot.active) continue;
+    if (slot.knownDead) dead++;
+    else if (slot.alive) alive++;
+  }
+  let morale = 0.5 + 0.5 * healthRatio - 0.2 * dead + 0.06 * Math.min(alive, 3);
+  if (memory.underFireTimer > 0.5) morale -= 0.08;
+  return morale < 0 ? 0 : morale > 1 ? 1 : morale;
 }
 
 /**
@@ -42,6 +68,7 @@ export function evaluateTacticalDecision(
     isLowPreset,
     phaseHooks,
   } = input;
+  const morale = input.morale ?? computeSquadMorale(memory, healthRatio);
 
   const hasKnownThreat = memory.hasLastKnownPlayer || memory.hasGunfireLocation;
   const threatX = memory.hasLastKnownPlayer
@@ -66,7 +93,7 @@ export function evaluateTacticalDecision(
 
   // 1. Critical Damage Retreat: seek safe fallback cover away from known threat
   if (
-    healthRatio <= 0.28 &&
+    (healthRatio <= 0.28 || (morale < 0.2 && healthRatio < 0.55)) &&
     (canSeePlayer || memory.underFireTimer > 0) &&
     coverCooldownTimer <= 0 &&
     canRetreatToSafeCover
@@ -104,7 +131,10 @@ export function evaluateTacticalDecision(
     !hasActiveCover &&
     coverCooldownTimer <= 0 &&
     ((memory.underFireTimer > 0 && healthRatio < 0.78) ||
-      (canSeePlayer && (healthRatio < 0.65 || (!isLowPreset && distToPlayer > 5.0 && memory.underFireTimer > 0.4))))
+      (canSeePlayer &&
+        (healthRatio < 0.65 ||
+          (!isLowPreset && distToPlayer > 5.0 && memory.underFireTimer > 0.4) ||
+          (morale < 0.45 && distToPlayer > 4.0))))
   ) {
     outDecision.action = 'TAKE_COVER';
     outDecision.hasTarget = hasKnownThreat;

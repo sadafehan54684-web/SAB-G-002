@@ -5,6 +5,7 @@ import { GraphicsPreset } from '../types';
 import {
   DamageableTarget,
   DamageHitContext,
+  WeaponRaycastHit,
 } from '../weapon/types';
 import { CoverPointSystem } from './CoverPointSystem';
 import { EnemyCombatController } from './EnemyCombatController';
@@ -15,10 +16,11 @@ import {
   EnemyBlackboard,
   evaluateEnemyStateTransitions,
 } from './EnemyStateMachine';
-import { evaluateTacticalDecision } from './EnemyTacticalDecision';
+import { computeSquadMorale, evaluateTacticalDecision } from './EnemyTacticalDecision';
 import { NPCAnimationController } from './NPCAnimationController';
 import { NPC_PRESET_TUNING } from './NPCConfig';
 import {
+  CoverPoint,
   DetectionResult,
   EnemyAIPhaseHooks,
   EnemyAIState,
@@ -28,6 +30,7 @@ import {
   NPCAnimClip,
   NPCPresetTuning,
   SoundStimulusResult,
+  SquadRole,
   TacticalDecisionResult,
   TargetStealthState,
 } from './types';
@@ -109,6 +112,40 @@ export class EnemyAIController {
   private canSeePlayerCached = false;
   private distToPlayerCached = 999;
 
+  // --- Advanced tactics state ---
+  private squadRole: SquadRole = 'ASSAULT';
+  private squadMoveActive = false;
+  private squadMoveX = 0;
+  private squadMoveZ = 0;
+  private squadDirectiveTtl = 0;
+  /** Smoothed player velocity measured while visible; used to predict where they fled. */
+  private playerVelX = 0;
+  private playerVelZ = 0;
+  private lastSeenSampleX = 0;
+  private lastSeenSampleZ = 0;
+  private sampleAge = 0;
+  private readonly searchPointsX: number[] = [0, 0, 0];
+  private readonly searchPointsZ: number[] = [0, 0, 0];
+  private searchCount = 0;
+  private searchIndex = 0;
+  private searchPauseTimer = 0;
+  private readonly searchCoverScratch: CoverPoint[] = [];
+  private strafeDir: -1 | 1 = 1;
+  private strafeTimer = 0;
+  private strafeMoving = false;
+  private readonly scratchHit: WeaponRaycastHit = {
+    hit: false,
+    distance: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    nx: 0,
+    ny: 1,
+    nz: 0,
+    surface: 'concrete',
+    targetId: null,
+  };
+
   private readonly detectionResult: DetectionResult = {
     canSeeTarget: false,
     distanceSq: 999999,
@@ -172,6 +209,117 @@ export class EnemyAIController {
 
   public setPhaseHooks(hooks?: EnemyAIPhaseHooks): void {
     this.phaseHooks = hooks;
+  }
+
+  /** Squad role / optional move target handed out by SquadTactics (expires after ttlSec). */
+  public setSquadDirective(
+    role: SquadRole,
+    hasMove: boolean,
+    x: number,
+    z: number,
+    ttlSec = 0.9
+  ): void {
+    this.squadRole = role;
+    this.squadMoveActive = hasMove;
+    this.squadMoveX = x;
+    this.squadMoveZ = z;
+    this.squadDirectiveTtl = ttlSec;
+  }
+
+  public clearSquadDirective(): void {
+    this.squadRole = 'ASSAULT';
+    this.squadMoveActive = false;
+    this.squadDirectiveTtl = 0;
+  }
+
+  public getSquadRole(): SquadRole {
+    return this.squadRole;
+  }
+
+  /** True once this soldier reached the spot it was investigating and is now searching around it. */
+  public isSearchingSpot(): boolean {
+    return this.investigateArrivedAtSpot;
+  }
+
+  /**
+   * Picks up to 3 follow-up search spots after reaching the last known position:
+   * 1) where the player was heading (from measured velocity), clipped by walls
+   * 2) the nearest cover points around it (likely hiding spots)
+   */
+  private buildSearchPoints(collisionWorld: CollisionWorld): void {
+    const bb = this.blackboard;
+    this.searchCount = 0;
+    this.searchIndex = 0;
+
+    const speed = Math.hypot(this.playerVelX, this.playerVelZ);
+    const mem = this.memory.getState();
+    if (
+      speed > 1.2 &&
+      mem.hasLastKnownPlayer &&
+      mem.lastStimulusKind === 'visual' &&
+      bb.lostSightTimer < 8.0
+    ) {
+      const dx = this.playerVelX / speed;
+      const dz = this.playerVelZ / speed;
+      const wanted = Math.min(7.0, speed * 2.0);
+      let dist = wanted;
+      if (
+        collisionWorld.raycastHit(
+          bb.lastKnownX,
+          this.position.y + 1.15,
+          bb.lastKnownZ,
+          dx,
+          0,
+          dz,
+          wanted,
+          this.scratchHit
+        )
+      ) {
+        dist = this.scratchHit.distance - 0.9;
+      }
+      if (dist > 1.8) {
+        this.searchPointsX[this.searchCount] = bb.lastKnownX + dx * dist;
+        this.searchPointsZ[this.searchCount] = bb.lastKnownZ + dz * dist;
+        this.searchCount++;
+      }
+    }
+
+    const found = this.coverSystem.collectNear(
+      bb.lastKnownX,
+      bb.lastKnownZ,
+      9.0,
+      2,
+      this.searchCoverScratch,
+      this.position.x,
+      this.position.z,
+      2.0
+    );
+    for (let i = 0; i < found && this.searchCount < 3; i++) {
+      const pt = this.searchCoverScratch[i];
+      const dx = pt.x - this.position.x;
+      const dz = pt.z - this.position.z;
+      const d = Math.hypot(dx, dz);
+      if (
+        d > 0.5 &&
+        collisionWorld.raycastHit(
+          this.position.x,
+          this.position.y + 1.15,
+          this.position.z,
+          dx / d,
+          0,
+          dz / d,
+          d - 0.3,
+          this.scratchHit
+        )
+      ) {
+        continue; // wall in the way
+      }
+      this.searchPointsX[this.searchCount] = pt.x;
+      this.searchPointsZ[this.searchCount] = pt.z;
+      this.searchCount++;
+    }
+
+    bb.investigateTimer = Math.min(10.0, 2.3 + 2.4 * this.searchCount);
   }
 
   public isDead(): boolean {
@@ -455,6 +603,17 @@ export class EnemyAIController {
     this.distToPlayerCached = 999;
     this.decisionAccumulator = staggerOffsetSec;
     this.stuckTimer = 0;
+    this.squadRole = 'ASSAULT';
+    this.squadMoveActive = false;
+    this.squadDirectiveTtl = 0;
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
+    this.sampleAge = 0;
+    this.searchCount = 0;
+    this.searchIndex = 0;
+    this.searchPauseTimer = 0;
+    this.strafeMoving = false;
+    this.strafeTimer = 0.8;
 
     const fresh = createInitialBlackboard(this.config);
     Object.assign(this.blackboard, fresh);
@@ -578,6 +737,14 @@ export class EnemyAIController {
   ): void {
     const bb = this.blackboard;
     bb.stateElapsed += dt;
+    this.sampleAge += dt;
+    if (this.squadDirectiveTtl > 0) {
+      this.squadDirectiveTtl -= dt;
+      if (this.squadDirectiveTtl <= 0) {
+        this.squadRole = 'ASSAULT';
+        this.squadMoveActive = false;
+      }
+    }
 
     const healthRatio = this.health / Math.max(1, this.config.maxHealth);
     this.damageTrailRatio = THREE.MathUtils.damp(this.damageTrailRatio, healthRatio, 4.5, dt);
@@ -673,6 +840,24 @@ export class EnemyAIController {
             this.combat.notifyTargetAcquired(this.config.combat, reactionScale);
           }
         }
+        if (wasSeeingBefore && this.sampleAge > 0.04 && this.sampleAge < 0.8) {
+          const inv = 1 / this.sampleAge;
+          let vx = (playerPos.x - this.lastSeenSampleX) * inv;
+          let vz = (playerPos.z - this.lastSeenSampleZ) * inv;
+          const vLen = Math.hypot(vx, vz);
+          if (vLen > 8.0) {
+            vx *= 8.0 / vLen;
+            vz *= 8.0 / vLen;
+          }
+          this.playerVelX = this.playerVelX * 0.55 + vx * 0.45;
+          this.playerVelZ = this.playerVelZ * 0.55 + vz * 0.45;
+        } else if (!wasSeeingBefore) {
+          this.playerVelX = 0;
+          this.playerVelZ = 0;
+        }
+        this.lastSeenSampleX = playerPos.x;
+        this.lastSeenSampleZ = playerPos.z;
+        this.sampleAge = 0;
         this.memory.recordVisualContact(playerPos.x, playerPos.y, playerPos.z);
         bb.lostSightTimer = 0;
         bb.lastKnownX = playerPos.x;
@@ -685,14 +870,21 @@ export class EnemyAIController {
         bb.lostSightTimer += decisionInterval;
 
         const memSnap = this.memory.getState();
-        if (!memSnap.hasLastKnownPlayer && !memSnap.hasGunfireLocation) {
+        // A soldier already walking to / searching a spot keeps that target in mind
+        // even after the raw sound memory fades; the investigate timer ends the search.
+        if (
+          !memSnap.hasLastKnownPlayer &&
+          !memSnap.hasGunfireLocation &&
+          bb.state !== EnemyAIState.INVESTIGATE
+        ) {
           bb.hasLastKnown = false;
         }
       }
 
       const mem = this.memory.getState();
+      const morale = computeSquadMorale(mem, healthRatio);
       const canRetreatToSafeCover =
-        healthRatio <= 0.28 &&
+        (healthRatio <= 0.28 || (morale < 0.2 && healthRatio < 0.55)) &&
         bb.coverCooldownTimer <= 0 &&
         (det.canSeeTarget || mem.underFireTimer > 0);
 
@@ -709,6 +901,7 @@ export class EnemyAIController {
           canRetreatToSafeCover,
           isLowPreset: tuning.preset === GraphicsPreset.LOW,
           phaseHooks: this.phaseHooks,
+          morale,
         },
         this.tacticalDecision
       );
@@ -906,14 +1099,54 @@ export class EnemyAIController {
         clip = NPCAnimClip.AIM;
         faceTargetX = this.canSeePlayerCached ? playerPos.x : bb.lastKnownX;
         faceTargetZ = this.canSeePlayerCached ? playerPos.z : bb.lastKnownZ;
-        if (
-          this.canSeePlayerCached &&
-          distToPlayer > this.config.combat.preferredAttackDist + 3.5
-        ) {
-          moveTargetX = playerPos.x;
-          moveTargetZ = playerPos.z;
-          desiredMoveSpeed = this.config.patrolSpeed * 1.15;
-          clip = NPCAnimClip.WALK;
+        // Fire-and-maneuver: a FLANK soldier swings around to the player's side
+        let flankMoving = false;
+        if (this.squadMoveActive && this.squadRole === 'FLANK') {
+          const flDx = this.squadMoveX - this.position.x;
+          const flDz = this.squadMoveZ - this.position.z;
+          if (flDx * flDx + flDz * flDz > 1.5 * 1.5) {
+            moveTargetX = this.squadMoveX;
+            moveTargetZ = this.squadMoveZ;
+            desiredMoveSpeed = this.config.chaseSpeed * 0.85;
+            clip = NPCAnimClip.RUN;
+            flankMoving = true;
+          }
+        }
+        if (!flankMoving) {
+          // The SUPPRESS soldier holds ground and pins the player instead of advancing
+          const approachDist =
+            this.config.combat.preferredAttackDist +
+            (this.squadRole === 'SUPPRESS' ? 8.0 : 3.5);
+          if (this.canSeePlayerCached && distToPlayer > approachDist) {
+            moveTargetX = playerPos.x;
+            moveTargetZ = playerPos.z;
+            desiredMoveSpeed = this.config.patrolSpeed * 1.15;
+            clip = NPCAnimClip.WALK;
+          } else if (this.canSeePlayerCached && !this.isHealing && distToPlayer > 3.5) {
+            // Side-step in short bursts so the soldier is not a stationary target
+            if (this.stuckTimer > 0.5) {
+              this.strafeMoving = false;
+              this.strafeTimer = 0.6;
+            }
+            this.strafeTimer -= dt;
+            if (this.strafeTimer <= 0) {
+              this.strafeMoving = !this.strafeMoving;
+              if (this.strafeMoving) {
+                this.strafeDir = Math.random() < 0.5 ? -1 : 1;
+                this.strafeTimer = 0.7 + Math.random() * 0.9;
+              } else {
+                this.strafeTimer = 0.9 + Math.random() * 1.4;
+              }
+            }
+            if (this.strafeMoving) {
+              const inv = 1 / Math.max(0.01, distToPlayer);
+              const perpX = -(playerPos.z - this.position.z) * inv;
+              const perpZ = (playerPos.x - this.position.x) * inv;
+              moveTargetX = this.position.x + perpX * this.strafeDir * 2.0;
+              moveTargetZ = this.position.z + perpZ * this.strafeDir * 2.0;
+              desiredMoveSpeed = this.config.patrolSpeed * 0.55;
+            }
+          }
         }
         break;
       }
@@ -924,6 +1157,14 @@ export class EnemyAIController {
         moveTargetZ = this.canSeePlayerCached ? playerPos.z : bb.lastKnownZ;
         faceTargetX = moveTargetX;
         faceTargetZ = moveTargetZ;
+        if (this.squadMoveActive && this.squadRole === 'FLANK') {
+          const flDx = this.squadMoveX - this.position.x;
+          const flDz = this.squadMoveZ - this.position.z;
+          if (flDx * flDx + flDz * flDz > 1.5 * 1.5) {
+            moveTargetX = this.squadMoveX;
+            moveTargetZ = this.squadMoveZ;
+          }
+        }
         desiredMoveSpeed = this.config.chaseSpeed;
         clip = NPCAnimClip.RUN;
         break;
@@ -950,28 +1191,72 @@ export class EnemyAIController {
 
       case EnemyAIState.INVESTIGATE: {
         isAiming = true;
-        const invDx = bb.lastKnownX - this.position.x;
-        const invDz = bb.lastKnownZ - this.position.z;
-        if (invDx * invDx + invDz * invDz > 0.9 * 0.9) {
-          this.investigateArrivedAtSpot = false;
-          moveTargetX = bb.lastKnownX;
-          moveTargetZ = bb.lastKnownZ;
-          faceTargetX = bb.lastKnownX;
-          faceTargetZ = bb.lastKnownZ;
+        // A teammate may have assigned this soldier a different search spot (SEARCH_SPLIT)
+        const isSplit = this.squadMoveActive && this.squadRole === 'SEARCH_SPLIT';
+        const goalX = isSplit ? this.squadMoveX : bb.lastKnownX;
+        const goalZ = isSplit ? this.squadMoveZ : bb.lastKnownZ;
+        const invDx = goalX - this.position.x;
+        const invDz = goalZ - this.position.z;
+        const sweepYaw =
+          this.investigateSweepAnchorYaw + Math.sin(bb.stateElapsed * 2.1) * 1.15;
+
+        if (!this.investigateArrivedAtSpot && invDx * invDx + invDz * invDz > 0.9 * 0.9) {
+          // Phase 1: approach the last known / gunfire / assigned position.
+          // The give-up timer only runs once the soldier arrives (22s safety cap).
+          if (bb.stateElapsed < 22.0) {
+            bb.investigateTimer = Math.max(bb.investigateTimer, 1.0);
+          }
+          this.searchCount = 0;
+          this.searchIndex = 0;
+          moveTargetX = goalX;
+          moveTargetZ = goalZ;
+          faceTargetX = goalX;
+          faceTargetZ = goalZ;
           desiredMoveSpeed = this.config.patrolSpeed * 1.15;
           clip = NPCAnimClip.WALK;
         } else {
           if (!this.investigateArrivedAtSpot) {
+            // Arrived: decide where the player most plausibly went next
             this.investigateArrivedAtSpot = true;
             this.investigateSweepAnchorYaw = this.bodyYaw;
-            bb.investigateTimer = Math.min(bb.investigateTimer, 2.3);
+            if (isSplit) {
+              bb.investigateTimer = Math.min(Math.max(bb.investigateTimer, 2.2), 4.0);
+            } else {
+              this.buildSearchPoints(collisionWorld);
+              this.searchPauseTimer = 1.3;
+            }
           }
-          // Sweep left/right around last known / gunfire position
-          const scanYaw =
-            this.investigateSweepAnchorYaw + Math.sin(bb.stateElapsed * 2.1) * 1.15;
-          faceTargetX = this.position.x + Math.sin(scanYaw);
-          faceTargetZ = this.position.z + Math.cos(scanYaw);
-          clip = NPCAnimClip.AIM;
+
+          // Phase 2: sweep, then check predicted escape route / nearby hiding spots in turn
+          let walkingToSearchPoint = false;
+          if (!isSplit && this.searchIndex < this.searchCount) {
+            if (this.searchPauseTimer > 0) {
+              this.searchPauseTimer -= dt;
+            } else {
+              const sx = this.searchPointsX[this.searchIndex];
+              const sz = this.searchPointsZ[this.searchIndex];
+              const sDx = sx - this.position.x;
+              const sDz = sz - this.position.z;
+              if (sDx * sDx + sDz * sDz < 0.8 * 0.8) {
+                this.searchIndex++;
+                this.searchPauseTimer = 1.4;
+                this.investigateSweepAnchorYaw = this.bodyYaw;
+              } else {
+                walkingToSearchPoint = true;
+                moveTargetX = sx;
+                moveTargetZ = sz;
+                faceTargetX = sx;
+                faceTargetZ = sz;
+                desiredMoveSpeed = this.config.patrolSpeed * 1.05;
+                clip = NPCAnimClip.WALK;
+              }
+            }
+          }
+          if (!walkingToSearchPoint) {
+            faceTargetX = this.position.x + Math.sin(sweepYaw);
+            faceTargetZ = this.position.z + Math.cos(sweepYaw);
+            clip = NPCAnimClip.AIM;
+          }
         }
         break;
       }

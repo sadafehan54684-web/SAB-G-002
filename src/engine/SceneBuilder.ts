@@ -47,10 +47,10 @@ export interface BuiltSceneHandles {
   dispose: (scene: THREE.Scene, resourceManager: ResourceManager) => void;
 }
 
-const COMPOUND_SKY_FOG_COLOR = 0xcfdbe3;
-const FACTORY_SKY_FOG_COLOR = 0xbec7ca;
-const MOUNTAIN_SKY_FOG_COLOR = 0xbfd0d8;
-const LAST_HOPE_SKY_FOG_COLOR = 0xb8c2c6;
+const COMPOUND_SKY_FOG_COLOR = 0xc1bcad;
+const FACTORY_SKY_FOG_COLOR = 0xb5b2a8;
+const MOUNTAIN_SKY_FOG_COLOR = 0xb0b8b4;
+const LAST_HOPE_SKY_FOG_COLOR = 0xb3aea4;
 
 function createProceduralDaylightSky(
   resourceManager: ResourceManager,
@@ -67,35 +67,35 @@ function createProceduralDaylightSky(
     const grad = ctx.createLinearGradient(0, 0, 0, height);
     if (environmentId === 'last_hope_city') {
       // Clear warm-ash urban air-assault daylight haze
-      grad.addColorStop(0.0, '#5d7285');
-      grad.addColorStop(0.28, '#8596a1');
-      grad.addColorStop(0.47, '#b8c2c6');
-      grad.addColorStop(0.52, '#cec4b8');
-      grad.addColorStop(0.65, '#9d8e7c');
-      grad.addColorStop(1.0, '#5c554b');
+      grad.addColorStop(0.0, '#66717a');
+      grad.addColorStop(0.28, '#8a9096');
+      grad.addColorStop(0.47, '#b3aea4');
+      grad.addColorStop(0.52, '#c2b8a8');
+      grad.addColorStop(0.65, '#8d8070');
+      grad.addColorStop(1.0, '#524b42');
     } else if (environmentId === 'abandoned_factory') {
       // Bright overcast industrial daylight
-      grad.addColorStop(0.0, '#60788a');
-      grad.addColorStop(0.28, '#869aa7');
-      grad.addColorStop(0.47, '#bec7ca');
-      grad.addColorStop(0.52, '#cccfcc');
-      grad.addColorStop(0.64, '#a19886');
-      grad.addColorStop(1.0, '#625b4f');
+      grad.addColorStop(0.0, '#68737b');
+      grad.addColorStop(0.28, '#8b9298');
+      grad.addColorStop(0.47, '#b5b2a8');
+      grad.addColorStop(0.52, '#c0baae');
+      grad.addColorStop(0.64, '#948a78');
+      grad.addColorStop(1.0, '#585147');
     } else if (environmentId === 'mountain_base') {
       // Crisp bright alpine morning sky
-      grad.addColorStop(0.0, '#4a7ba6');
-      grad.addColorStop(0.27, '#75a3c7');
-      grad.addColorStop(0.47, '#b7ccd6');
-      grad.addColorStop(0.52, '#cad7dc');
-      grad.addColorStop(0.64, '#838e73');
-      grad.addColorStop(1.0, '#535e48');
+      grad.addColorStop(0.0, '#5a7a94');
+      grad.addColorStop(0.27, '#7f9aac');
+      grad.addColorStop(0.47, '#b0b8b4');
+      grad.addColorStop(0.52, '#bfc3bb');
+      grad.addColorStop(0.64, '#798467');
+      grad.addColorStop(1.0, '#4a5340');
     } else {
-      grad.addColorStop(0.0, '#4b82b8');
-      grad.addColorStop(0.26, '#7aa8cf');
-      grad.addColorStop(0.46, '#c5d6e2');
-      grad.addColorStop(0.51, '#dae2e5');
-      grad.addColorStop(0.62, '#b0a58e');
-      grad.addColorStop(1.0, '#726652');
+      grad.addColorStop(0.0, '#6b8499');
+      grad.addColorStop(0.26, '#93a5b2');
+      grad.addColorStop(0.46, '#c1bcad');
+      grad.addColorStop(0.51, '#d0c9b6');
+      grad.addColorStop(0.62, '#a89c82');
+      grad.addColorStop(1.0, '#675c48');
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
@@ -152,16 +152,16 @@ export function buildFoundationScene(
 
   // 1. Tactical Daylight Rig (bright shadow fill & clear enemy visibility across all presets)
   const hemiLight = new THREE.HemisphereLight(
-    isLastHope ? 0xd2dce4 : isFactory ? 0xc8d8e4 : isMountain ? 0xcbe2f4 : 0xc6e2fb,
+    isLastHope ? 0xd2d8dc : isFactory ? 0xcdd6dc : isMountain ? 0xd0dce6 : 0xcfdbe6,
     isLastHope ? 0x8a7d6a : isFactory ? 0x877d6b : isMountain ? 0x768567 : 0x948266,
-    isLastHope ? 1.18 : isFactory ? 1.16 : isMountain ? 1.2 : 1.12
+    isLastHope ? 0.82 : isFactory ? 0.8 : isMountain ? 0.84 : 0.78
   );
   hemiLight.position.set(0, 30, 0);
   scene.add(hemiLight);
 
   const sunLight = new THREE.DirectionalLight(
-    isLastHope ? 0xffecd4 : isFactory ? 0xfff0db : isMountain ? 0xfff6e5 : 0xfff7e4,
-    isLastHope ? 2.65 : isFactory ? 2.6 : isMountain ? 2.75 : 2.85
+    isLastHope ? 0xffe0bc : isFactory ? 0xffeacc : isMountain ? 0xffecd0 : 0xffe9c8,
+    isLastHope ? 2.3 : isFactory ? 2.25 : isMountain ? 2.4 : 2.45
   );
   sunLight.position.set(
     isLastHope ? 28 : isFactory ? 26 : isMountain ? 28 : 24,
@@ -186,7 +186,7 @@ export function buildFoundationScene(
 
   const rimLight = new THREE.DirectionalLight(
     isLastHope ? 0xa5c3da : isFactory ? 0xa0c0da : isMountain ? 0xadd0ea : 0xacd3f8,
-    0.9
+    0.5
   );
   rimLight.position.set(-18, 14, -22);
   rimLight.castShadow = false;
